@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   AlarmClock,
   ArrowLeft,
+  Download,
   ExternalLink,
   Loader2,
   Mail,
@@ -239,6 +240,60 @@ const Rematricula2027Followup = () => {
     if (podeAcessar("rematricula")) carregar();
   }, [podeAcessar("rematricula")]);
 
+  /** Planilha com cada aluno: etapa do processo, resposta da intenção e follow-ups enviados. */
+  const exportarCsv = () => {
+    const porAluno = new Map<number, { f?: LinhaFollowup; i?: LinhaIntencao }>();
+    for (const f of linhas) porAluno.set(f.id_aluno, { ...porAluno.get(f.id_aluno), f });
+    for (const i of intencao) porAluno.set(i.id_aluno, { ...porAluno.get(i.id_aluno), i });
+
+    const etapaTexto = (f?: LinhaFollowup) => {
+      if (!f) return "";
+      if (f.cancelada) return "Cancelada";
+      if (f.rematricula_concluida) return "Concluída";
+      const e = etapaDe(f);
+      return e ? ETAPAS.find((x) => x.id === e)?.titulo ?? e : "";
+    };
+    const data = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");
+    const ultimo = <T extends { enviado_em: string }>(lista?: T[] | null) =>
+      (lista ?? []).slice().sort((a, b) => b.enviado_em.localeCompare(a.enviado_em))[0];
+
+    const cab = [
+      "codigo_aluno", "aluno", "turma_2026", "turma_2027", "resp_financeiro",
+      "mae", "celular_mae", "email_mae", "pai", "celular_pai", "email_pai",
+      "etapa_rematricula", "intencao_resposta", "intencao_motivo", "intencao_motivo_texto", "intencao_respondido_em",
+      "intencao_mensagens_enviadas", "intencao_ultima_mensagem",
+      "followup_mensagens_enviadas", "followup_ultima_mensagem", "followup_ultimo_modelo",
+      "followup_pausado", "prazo_cancelamento",
+    ];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const linhasCsv = Array.from(porAluno.values())
+      .map(({ f, i }) => ({ f, i, base: f ?? i! }))
+      .sort((a, b) => (a.base.curso_atual ?? "").localeCompare(b.base.curso_atual ?? "", "pt-BR") || a.base.nome_aluno.localeCompare(b.base.nome_aluno, "pt-BR"))
+      .map(({ f, i, base }) => {
+        const envF = (f?.followup_envios ?? []).filter((e) => e.sucesso);
+        const envI = (i?.envios ?? []).filter((e) => e.sucesso);
+        const uF = ultimo(envF);
+        const uI = ultimo(envI);
+        return [
+          base.id_aluno, base.nome_aluno, base.curso_atual, base.curso_2027, f?.responsavel_financeiro,
+          base.nome_mae, base.celular_mae, base.email_mae, base.nome_pai, base.celular_pai, base.email_pai,
+          etapaTexto(f),
+          i ? STATUS_INTENCAO.find((x) => x.id === i.status)?.titulo ?? i.status : "",
+          i?.motivo ? MOTIVOS_LABEL[i.motivo] ?? i.motivo : "",
+          i?.motivo_texto, data(i?.respondido_em),
+          envI.length || "", data(uI?.enviado_em),
+          envF.length || "", data(uF?.enviado_em), uF?.template,
+          f?.followup_pausado ? "sim" : "", data(f?.prazo_cancelamento_em),
+        ].map(esc).join(";");
+      });
+    const blob = new Blob(["\uFEFF" + [cab.join(";"), ...linhasCsv].join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `rematricula-2027-followup-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
   const alternarPausaIntencao = async (l: LinhaIntencao, pausado: boolean) => {
     setIntencao((prev) =>
       prev.map((x) => (x.id_aluno === l.id_aluno ? { ...x, pausado } : x)),
@@ -390,6 +445,11 @@ const Rematricula2027Followup = () => {
               Quem parou no meio do processo, por etapa, com os contatos para acompanhamento.
             </p>
           </div>
+          <div className="flex gap-2">
+          <Button variant="outline" onClick={exportarCsv} disabled={loading || (linhas.length === 0 && intencao.length === 0)}>
+            <Download className="w-4 h-4 mr-2" />
+            Exportar CSV
+          </Button>
           <Button variant="outline" onClick={carregar} disabled={loading}>
             {loading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -398,6 +458,7 @@ const Rematricula2027Followup = () => {
             )}
             Atualizar
           </Button>
+          </div>
         </header>
 
         <div className="flex gap-2">
