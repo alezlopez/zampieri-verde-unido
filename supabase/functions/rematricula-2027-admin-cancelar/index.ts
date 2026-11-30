@@ -48,6 +48,10 @@ Deno.serve(async (req) => {
     const motivo = String(body.motivo || "").trim();
     if (!Number.isFinite(idAluno) || idAluno <= 0) return json({ error: "invalid_input" }, 400);
     if (motivo.length < 3) return json({ error: "motivo_obrigatorio" }, 400);
+    // Estorno parcial (opcional): valor em reais; sem ele, estorna tudo o que foi pago
+    const valorParcialBruto = body.valor_estorno;
+    const valorParcial = valorParcialBruto == null || valorParcialBruto === "" ? null : Math.round(Number(valorParcialBruto) * 100) / 100;
+    if (valorParcial !== null && !(valorParcial > 0)) return json({ error: "valor_estorno_invalido" }, 400);
 
     const { data: aluno, error: getErr } = await admin
       .from("alunos_rematricula_2027")
@@ -82,37 +86,55 @@ Deno.serve(async (req) => {
           }
         }
       } catch (e) {
-        avisos.push(`Não foi possível consultar o pagamento no Asaas: ${(e as Error).message}`);
+        // Sem saber o que foi pago não dá para estornar: não cancela, para poder tentar de novo
+        return json({ error: "consulta_asaas_falhou", detail: (e as Error).message }, 502);
       }
 
-      // Parcelado no cartão: o Asaas só estorna o parcelamento inteiro, não parcela a parcela
       const parcelasPagas = payments.filter((p) => PAID.has(p.status));
-      if (installmentId && parcelasPagas.length > 0) {
-        try {
-          const r = await refundInstallment(installmentId, { description: motivo.slice(0, 250) });
-          estornado += parcelasPagas.reduce((t, p) => t + Number(p.value || 0), 0);
-          refunds.push({ id: installmentId, action: "refund_installment", status: r?.status });
-          payments = payments.filter((p) => !PAID.has(p.status));
-        } catch (e) {
-          avisos.push(`Falha ao estornar o parcelamento ${installmentId}: ${(e as Error).message}`);
-          payments = payments.filter((p) => !PAID.has(p.status));
-        }
+      const totalPago = Math.round(parcelasPagas.reduce((t, p) => t + Number(p.value || 0), 0) * 100) / 100;
+      if (valorParcial !== null && valorParcial > totalPago + 0.001) {
+        return json({ error: "valor_estorno_maior_que_pago", total_pago: totalPago }, 400);
       }
+      const parcial = valorParcial !== null && valorParcial < totalPago - 0.001;
+      const descricao = motivo.slice(0, 250);
 
-      for (const p of payments) {
-        try {
-          if (PAID.has(p.status)) {
-            const r = await refundPayment(p.id, { description: motivo.slice(0, 250) });
-            estornado += Number(p.value || 0);
-            refunds.push({ id: p.id, action: "refund", status: r?.status });
-          } else if (PENDING.has(p.status)) {
-            await deletePayment(p.id);
-            refunds.push({ id: p.id, action: "delete" });
-          } else {
-            refunds.push({ id: p.id, action: "skip", status: p.status });
+      // Estorno: se falhar no Asaas, NÃO cancela (antes cancelava e apagava o vínculo com o pagamento,
+      // impedindo nova tentativa pelo painel)
+      try {
+        if (parcelasPagas.length > 0 && installmentId) {
+          // Parcelado no cartão: o Asaas estorna o parcelamento (inteiro ou parte), não parcela a parcela
+          const r = await refundInstallment(installmentId, { description: descricao, ...(parcial ? { value: valorParcial! } : {}) });
+          estornado = parcial ? valorParcial! : totalPago;
+          refunds.push({ id: installmentId, action: parcial ? "refund_installment_partial" : "refund_installment", status: r?.status });
+        } else if (parcelasPagas.length > 0) {
+          // À vista (Pix ou cartão): estorna cada pagamento; no parcial, até completar o valor pedido
+          let falta = parcial ? valorParcial! : totalPago;
+          for (const p of parcelasPagas) {
+            if (falta <= 0.001) break;
+            const valorP = Number(p.value || 0);
+            const vai = Math.min(valorP, Math.round(falta * 100) / 100);
+            const r = await refundPayment(p.id, { description: descricao, ...(vai < valorP - 0.001 ? { value: vai } : {}) });
+            estornado += vai;
+            falta -= vai;
+            refunds.push({ id: p.id, action: vai < valorP - 0.001 ? "refund_partial" : "refund", status: r?.status });
           }
+        }
+      } catch (e) {
+        return json({
+          error: "estorno_falhou",
+          detail: (e as Error).message,
+          partial: refunds,
+        }, 502);
+      }
+      estornado = Math.round(estornado * 100) / 100;
+
+      // Cobranças futuras ainda não pagas: cancela
+      for (const p of payments.filter((x) => PENDING.has(x.status))) {
+        try {
+          await deletePayment(p.id);
+          refunds.push({ id: p.id, action: "delete" });
         } catch (e) {
-          avisos.push(`Falha ao estornar o pagamento ${p.id}: ${(e as Error).message}`);
+          avisos.push(`Falha ao cancelar a cobrança pendente ${p.id}: ${(e as Error).message}`);
         }
       }
     }
@@ -177,7 +199,7 @@ Deno.serve(async (req) => {
       id_aluno: idAluno,
       campo: "cancelamento",
       valor_anterior: aluno.rematricula_concluida ? "concluida" : "em_andamento",
-      valor_novo: `cancelada: ${motivo}`,
+      valor_novo: `cancelada: ${motivo}${estornado > 0 ? ` (estorno R$ ${estornado.toFixed(2)})` : ""}`,
     }).then(() => null, () => null);
 
     await admin.rpc("notificar_admin", {

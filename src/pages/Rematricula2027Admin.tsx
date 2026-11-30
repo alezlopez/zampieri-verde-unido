@@ -576,18 +576,32 @@ const Rematricula2027Admin = () => {
   const [motivoCancel, setMotivoCancel] = useState("");
   const [confirmaCancel, setConfirmaCancel] = useState("");
   const [executandoCancel, setExecutandoCancel] = useState(false);
+  const [estornoParcial, setEstornoParcial] = useState(false);
+  const [valorEstorno, setValorEstorno] = useState("");
 
   const abrirCancelamento = (l: LinhaAdmin) => {
     setMotivoCancel("");
     setConfirmaCancel("");
+    setEstornoParcial(false);
+    setValorEstorno("");
     setCancelando(l);
   };
+
+  // "1.234,56" ou "150" → número; NaN se inválido
+  const valorEstornoNum = Number(valorEstorno.replace(/\./g, "").replace(",", ".").trim());
+  const valorEstornoOk =
+    !estornoParcial ||
+    (valorEstornoNum > 0 && (!cancelando?.valor_pago || valorEstornoNum <= Number(cancelando.valor_pago) + 0.001));
 
   const executarCancelamento = async () => {
     if (!cancelando) return;
     setExecutandoCancel(true);
     const { data, error } = await supabase.functions.invoke("rematricula-2027-admin-cancelar", {
-      body: { id_aluno: cancelando.id_aluno, motivo: motivoCancel.trim() },
+      body: {
+        id_aluno: cancelando.id_aluno,
+        motivo: motivoCancel.trim(),
+        ...(estornoParcial ? { valor_estorno: valorEstornoNum } : {}),
+      },
     });
     setExecutandoCancel(false);
     const res = data as
@@ -1459,7 +1473,9 @@ const Rematricula2027Admin = () => {
                 <li>
                   •{" "}
                   {cancelando.valor_pago
-                    ? `Estorno do valor pago (${formatBRL(cancelando.valor_pago)}) no Asaas`
+                    ? estornoParcial
+                      ? `Estorno parcial no Asaas${valorEstornoNum > 0 ? ` de ${formatBRL(valorEstornoNum)}` : ""} (pago: ${formatBRL(cancelando.valor_pago)})`
+                      : `Estorno do valor pago (${formatBRL(cancelando.valor_pago)}) no Asaas`
                     : "Nenhum pagamento confirmado — nada será estornado"}
                 </li>
                 <li>
@@ -1470,6 +1486,42 @@ const Rematricula2027Admin = () => {
                 </li>
                 <li>• A família volta ao início e pode refazer a rematrícula</li>
               </ul>
+
+              {!!cancelando.valor_pago && (
+                <div className="space-y-2 rounded-md border p-3">
+                  <p className="text-xs font-medium text-muted-foreground">Quanto estornar</p>
+                  <label className="flex items-center gap-2 text-sm cursor-pointer">
+                    <input type="radio" name="tipo-estorno" checked={!estornoParcial} onChange={() => setEstornoParcial(false)} />
+                    Valor total ({formatBRL(cancelando.valor_pago)})
+                  </label>
+                  <label className="flex items-center gap-2 text-sm cursor-pointer">
+                    <input type="radio" name="tipo-estorno" checked={estornoParcial} onChange={() => setEstornoParcial(true)} />
+                    Valor parcial
+                  </label>
+                  {estornoParcial && (
+                    <div className="space-y-1 pl-6">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm text-muted-foreground">R$</span>
+                        <Input
+                          inputMode="decimal"
+                          value={valorEstorno}
+                          onChange={(e) => setValorEstorno(e.target.value)}
+                          placeholder="0,00"
+                          className="max-w-[140px]"
+                        />
+                      </div>
+                      {!valorEstornoOk && valorEstorno.trim() !== "" && (
+                        <p className="text-xs text-destructive">
+                          Informe um valor maior que zero e até {formatBRL(cancelando.valor_pago)}.
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        O restante fica com a escola. Compra parcelada no cartão: o Asaas devolve esse valor no parcelamento.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-muted-foreground">
@@ -1502,7 +1554,10 @@ const Rematricula2027Admin = () => {
             <Button
               variant="destructive"
               disabled={
-                executandoCancel || motivoCancel.trim().length < 3 || confirmaCancel !== "CANCELAR"
+                executandoCancel ||
+                motivoCancel.trim().length < 3 ||
+                confirmaCancel !== "CANCELAR" ||
+                (estornoParcial && (!valorEstornoOk || !(valorEstornoNum > 0)))
               }
               onClick={executarCancelamento}
             >
