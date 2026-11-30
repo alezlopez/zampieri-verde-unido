@@ -3,7 +3,7 @@
 // - Com pagamento: faz refund em cada parcela paga, delete nas pendentes futuras.
 // - Marca status=estornado, motivo, autor, timestamp.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getPayment, listInstallmentPayments, refundPayment, deletePayment } from "../_shared/asaas.ts";
+import { getPayment, listInstallmentPayments, refundPayment, refundInstallment, deletePayment } from "../_shared/asaas.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,16 +67,19 @@ Deno.serve(async (req) => {
     if (!isCortesia && paymentRef) {
       // Resolve lista de pagamentos (installment ou avulso)
       let payments: any[] = [];
+      let installmentId: string | null = null;
       try {
         // tenta como installment primeiro
         const inst = await listInstallmentPayments(paymentRef).catch(() => null);
         if (inst?.data && Array.isArray(inst.data) && inst.data.length > 0) {
           payments = inst.data;
+          installmentId = paymentRef;
         } else {
           const p = await getPayment(paymentRef);
           if (p?.installment) {
             const d = await listInstallmentPayments(p.installment);
             payments = d?.data || [p];
+            installmentId = p.installment;
           } else if (p) {
             payments = [p];
           }
@@ -84,6 +87,37 @@ Deno.serve(async (req) => {
       } catch (e) {
         console.error("[cancelar] erro listando pagamentos", e);
         return json({ error: "asaas_lookup_failed", detail: (e as Error).message }, 502);
+      }
+
+      // Parcelado no cartão: o Asaas só estorna o parcelamento (inteiro ou parte), não parcela a parcela.
+      // Se o mesmo pagamento cobre outros ingressos/pedidos ainda ativos, estorna só o valor deste.
+      const parcelasPagas = payments.filter((p) => PAID.has(p.status));
+      if (installmentId && parcelasPagas.length > 0) {
+        const { data: irmaos } = await admin
+          .from(table)
+          .select("id")
+          .eq("asaas_payment_id", paymentRef)
+          .neq("id", id)
+          .not("status", "in", "(cancelado,estornado)");
+        const parcial = (irmaos?.length ?? 0) > 0;
+        const valor = Number(row.valor_total || 0);
+        if (parcial && !(valor > 0)) {
+          return json({ error: "refund_failed", detail: "valor_do_item_desconhecido" }, 502);
+        }
+        try {
+          const r = await refundInstallment(installmentId, {
+            ...(parcial ? { value: valor } : {}),
+            description: motivo.slice(0, 250),
+          });
+          refunds.push({ id: installmentId, action: parcial ? "refund_installment_partial" : "refund_installment", status: r?.status });
+          const url = r?.transactionReceiptUrl || r?.refunds?.[0]?.transactionReceiptUrl;
+          if (url) comprovanteUrl = url;
+        } catch (e) {
+          console.error("[cancelar] erro no estorno do parcelamento", installmentId, e);
+          return json({ error: "refund_failed", payment_id: installmentId, detail: (e as Error).message, partial: refunds }, 502);
+        }
+        // Parcelas já cobertas pelo estorno do parcelamento não são estornadas de novo abaixo
+        payments = payments.filter((p) => !PAID.has(p.status));
       }
 
       // Cancela cada pagamento conforme o status

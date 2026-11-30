@@ -162,6 +162,21 @@ export async function refundPayment(paymentId: string, opts: { value?: number; d
   });
 }
 
+/**
+ * Estorno de compra parcelada no cartão. O Asaas recusa estornar parcela a parcela
+ * ("Não é possível estornar individualmente esta cobrança"): o estorno é do parcelamento inteiro,
+ * ou de parte dele com `value`. https://docs.asaas.com/reference/estornar-parcelamento
+ */
+export async function refundInstallment(installmentId: string, opts: { value?: number; description?: string } = {}) {
+  const body: any = {};
+  if (opts.value !== undefined) body.value = opts.value;
+  if (opts.description) body.description = opts.description;
+  return await call(`/installments/${installmentId}/refund`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export async function deletePayment(paymentId: string) {
   return await call(`/payments/${paymentId}`, { method: "DELETE" });
 }

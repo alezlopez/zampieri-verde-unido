@@ -3,7 +3,7 @@
 // - Cancela o contrato na ZapSign (quando houver)
 // - Reseta o aluno para que a família possa refazer o processo
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getPayment, listInstallmentPayments, refundPayment, deletePayment } from "../_shared/asaas.ts";
+import { getPayment, listInstallmentPayments, refundPayment, refundInstallment, deletePayment } from "../_shared/asaas.ts";
 import { enviarCancelamento } from "../_shared/rematricula-followup.ts";
 
 const corsHeaders = {
@@ -65,21 +65,38 @@ Deno.serve(async (req) => {
     // 1) Asaas
     if (aluno.asaas_payment_id) {
       let payments: any[] = [];
+      let installmentId: string | null = null;
       try {
         const inst = await listInstallmentPayments(aluno.asaas_payment_id).catch(() => null);
         if (inst?.data && Array.isArray(inst.data) && inst.data.length > 0) {
           payments = inst.data;
+          installmentId = aluno.asaas_payment_id;
         } else {
           const p = await getPayment(aluno.asaas_payment_id);
           if (p?.installment) {
             const d = await listInstallmentPayments(p.installment);
             payments = d?.data || [p];
+            installmentId = p.installment;
           } else if (p) {
             payments = [p];
           }
         }
       } catch (e) {
         avisos.push(`Não foi possível consultar o pagamento no Asaas: ${(e as Error).message}`);
+      }
+
+      // Parcelado no cartão: o Asaas só estorna o parcelamento inteiro, não parcela a parcela
+      const parcelasPagas = payments.filter((p) => PAID.has(p.status));
+      if (installmentId && parcelasPagas.length > 0) {
+        try {
+          const r = await refundInstallment(installmentId, { description: motivo.slice(0, 250) });
+          estornado += parcelasPagas.reduce((t, p) => t + Number(p.value || 0), 0);
+          refunds.push({ id: installmentId, action: "refund_installment", status: r?.status });
+          payments = payments.filter((p) => !PAID.has(p.status));
+        } catch (e) {
+          avisos.push(`Falha ao estornar o parcelamento ${installmentId}: ${(e as Error).message}`);
+          payments = payments.filter((p) => !PAID.has(p.status));
+        }
       }
 
       for (const p of payments) {
