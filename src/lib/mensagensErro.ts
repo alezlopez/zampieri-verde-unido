@@ -154,6 +154,7 @@ const CODIGOS: Record<string, string> = {
   "ingressos não pertencem ao usuário": "Estes ingressos pertencem a outra conta. Entre com a conta que fez a reserva.",
   "pedidos não pertencem ao usuário": "Estes pedidos pertencem a outra conta. Entre com a conta que fez o pedido.",
   refund_failed: `Não conseguimos estornar o pagamento agora. ${CONTATO_SECRETARIA}`,
+  pagamento_nao_encontrado: "Não encontramos no Asaas o pagamento desta compra, então NADA foi cancelado nem estornado. Fale com o suporte técnico antes de tentar de novo.",
   estorno_falhou: "O Asaas recusou o estorno, então a rematrícula NÃO foi cancelada. Confira o pagamento no Asaas e tente de novo.",
   consulta_asaas_falhou: "Não foi possível consultar o pagamento no Asaas, então a rematrícula NÃO foi cancelada. Tente de novo em instantes.",
   valor_estorno_invalido: "Informe um valor de estorno maior que zero.",

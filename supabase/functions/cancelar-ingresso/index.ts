@@ -4,6 +4,7 @@
 // - Marca status=estornado, motivo, autor, timestamp.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getPayment, listInstallmentPayments, refundPayment, refundInstallment, deletePayment } from "../_shared/asaas.ts";
+import { loadPaymentsByCheckout } from "../_shared/checkout-rateio.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -62,7 +63,17 @@ Deno.serve(async (req) => {
     let comprovanteUrl: string | null = null;
 
     const isCortesia = tipo === "ingresso" && (row as any).cortesia === true;
-    const paymentRef = row.asaas_payment_id as string | null;
+    let paymentRef = row.asaas_payment_id as string | null;
+    // Pago pelo checkout sem asaas_payment_id gravado: acha o pagamento pelo checkout (antes cancelava sem estornar)
+    if (!isCortesia && !paymentRef && (row as any).checkout_id && row.status === "pago") {
+      try {
+        const tot = await loadPaymentsByCheckout(admin, (row as any).checkout_id, { allowApiFallback: true });
+        paymentRef = tot?.stableId ?? tot?.payments?.[0]?.installment ?? tot?.payments?.[0]?.id ?? null;
+      } catch (e) {
+        console.error("[cancelar] falha ao achar pagamento pelo checkout", e);
+      }
+      if (!paymentRef) return json({ error: "pagamento_nao_encontrado" }, 409);
+    }
 
     if (!isCortesia && paymentRef) {
       // Resolve lista de pagamentos (installment ou avulso)
@@ -96,7 +107,11 @@ Deno.serve(async (req) => {
         const { data: irmaos } = await admin
           .from(table)
           .select("id")
-          .eq("asaas_payment_id", paymentRef)
+          .or(
+            (row as any).checkout_id
+              ? `asaas_payment_id.eq.${paymentRef},checkout_id.eq.${(row as any).checkout_id}`
+              : `asaas_payment_id.eq.${paymentRef}`,
+          )
           .neq("id", id)
           .not("status", "in", "(cancelado,estornado)");
         const parcial = (irmaos?.length ?? 0) > 0;

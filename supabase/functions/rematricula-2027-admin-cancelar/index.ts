@@ -5,6 +5,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getPayment, listInstallmentPayments, refundPayment, refundInstallment, deletePayment } from "../_shared/asaas.ts";
 import { enviarCancelamento } from "../_shared/rematricula-followup.ts";
+import { loadPaymentsByCheckout } from "../_shared/checkout-rateio.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -56,7 +57,7 @@ Deno.serve(async (req) => {
     const { data: aluno, error: getErr } = await admin
       .from("alunos_rematricula_2027")
       .select(
-        "id_aluno, nome_aluno, asaas_payment_id, valor_pago, zapsign_token, rematricula_concluida, contrato_gerado, contrato_assinado, responsavel_financeiro, nome_pai, celular_pai, telefone_pai, nome_mae, celular_mae, telefone_mae",
+        "id_aluno, nome_aluno, asaas_payment_id, asaas_checkout_id, valor_pago, isentar_valor_rematricula, zapsign_token, rematricula_concluida, contrato_gerado, contrato_assinado, responsavel_financeiro, nome_pai, celular_pai, telefone_pai, nome_mae, celular_mae, telefone_mae",
       )
       .eq("id_aluno", idAluno)
       .maybeSingle();
@@ -67,10 +68,22 @@ Deno.serve(async (req) => {
     let estornado = 0;
 
     // 1) Asaas
-    if (aluno.asaas_payment_id) {
+    // Muitas rematrículas pagas pelo checkout guardaram só asaas_checkout_id (sem asaas_payment_id): antes o
+    // cancelamento não achava o pagamento e cancelava SEM estornar. Agora busca os pagamentos pelo checkout.
+    const valorPagoAntes = Number(aluno.valor_pago || 0);
+    if (!aluno.asaas_payment_id && !aluno.asaas_checkout_id && valorPagoAntes > 0 && !aluno.isentar_valor_rematricula) {
+      return json({ error: "pagamento_nao_encontrado" }, 409);
+    }
+    if (aluno.asaas_payment_id || aluno.asaas_checkout_id) {
       let payments: any[] = [];
       let installmentId: string | null = null;
       try {
+        if (!aluno.asaas_payment_id) {
+          const tot = await loadPaymentsByCheckout(admin, aluno.asaas_checkout_id, { allowApiFallback: true });
+          payments = tot?.payments ?? [];
+          const insts = new Set(payments.map((p) => p.installment).filter(Boolean));
+          if (insts.size === 1) installmentId = Array.from(insts)[0] as string;
+        } else {
         const inst = await listInstallmentPayments(aluno.asaas_payment_id).catch(() => null);
         if (inst?.data && Array.isArray(inst.data) && inst.data.length > 0) {
           payments = inst.data;
@@ -85,6 +98,7 @@ Deno.serve(async (req) => {
             payments = [p];
           }
         }
+        }
       } catch (e) {
         // Sem saber o que foi pago não dá para estornar: não cancela, para poder tentar de novo
         return json({ error: "consulta_asaas_falhou", detail: (e as Error).message }, 502);
@@ -94,6 +108,10 @@ Deno.serve(async (req) => {
       const totalPago = Math.round(parcelasPagas.reduce((t, p) => t + Number(p.value || 0), 0) * 100) / 100;
       if (valorParcial !== null && valorParcial > totalPago + 0.001) {
         return json({ error: "valor_estorno_maior_que_pago", total_pago: totalPago }, 400);
+      }
+      // Rematrícula paga, mas nenhum pagamento confirmado encontrado no Asaas: não cancela às cegas
+      if (parcelasPagas.length === 0 && valorPagoAntes > 0 && !aluno.isentar_valor_rematricula) {
+        return json({ error: "pagamento_nao_encontrado" }, 409);
       }
       const parcial = valorParcial !== null && valorParcial < totalPago - 0.001;
       const descricao = motivo.slice(0, 250);
