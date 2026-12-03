@@ -1372,10 +1372,10 @@ const EventoCompra = () => {
                   <p>A participação no evento será considerada confirmada somente após: Realização do pagamento, confirmação do pagamento pelo sistema e liberação automática do ingresso.</p>
                   <p className="font-bold">5. DISPONIBILIZAÇÃO DO INGRESSO</p>
                   <p>Após a confirmação do pagamento, o ingresso será gerado automaticamente, disponibilizado na área logada do usuário e acessível dentro do sistema de eventos. O responsável deverá garantir o acesso ao ingresso no momento do evento, quando solicitado.</p>
-                  <p className="font-bold">6. POLÍTICA DE CANCELAMENTO E ESTORNO</p>
-                  <p>O cancelamento com solicitação de estorno poderá ser realizado até 24 (vinte e quatro) horas antes do início do evento. A solicitação deverá ser enviada exclusivamente para: financeiro@colegiozampieri.com.br</p>
-                  <p>A solicitação deverá conter: Nome do responsável, Nome do aluno, Nome do evento, Comprovante de pagamento.</p>
-                  <p>Após o prazo de 24 horas que antecede o início do evento: Não haverá possibilidade de estorno ou cancelamento.</p>
+                  <p className="font-bold">6. POLÍTICA DE CANCELAMENTO E REEMBOLSO</p>
+                  <p>O reembolso somente será permitido mediante pedido formal, por escrito, enviado com no mínimo 72 (setenta e duas) horas de antecedência do início do evento, exclusivamente para: financeiro@colegiozampieri.com.br</p>
+                  <p>O pedido deverá conter: Nome do responsável, Nome do aluno, Nome do evento, Comprovante de pagamento.</p>
+                  <p>Pedidos recebidos com menos de 72 (setenta e duas) horas de antecedência do início do evento, ou feitos sem formalização por escrito, não darão direito a reembolso ou cancelamento.</p>
                   <p>O estorno será realizado pelo mesmo meio de pagamento utilizado, dentro dos prazos operacionais das instituições financeiras.</p>
                   <p className="font-bold">7. AUSÊNCIA NO EVENTO</p>
                   <p>A ausência do participante no evento, por qualquer motivo, não dará direito a reembolso, exceto quando solicitado dentro do prazo estabelecido neste Termo.</p>
